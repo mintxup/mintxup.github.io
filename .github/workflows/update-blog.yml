@@ -1,0 +1,70 @@
+name: Update Telegram Blog Feed
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-feed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch latest @mintxupp post IDs
+        run: |
+          python3 - <<'PY'
+          import datetime, json, re, urllib.request
+
+          req = urllib.request.Request(
+              "https://t.me/s/mintxupp",
+              headers={"User-Agent": "Mozilla/5.0"}
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+
+          raw = re.findall(r'data-post="(mintxupp/\d+)"', html)
+          seen = set()
+          posts = []
+          for p in reversed(raw):
+              if p not in seen:
+                  seen.add(p)
+                  posts.append(p)
+
+          if not posts:
+              raise SystemExit("No posts found on https://t.me/s/mintxupp")
+
+          posts = posts[:25]
+          try:
+              with open("blog-posts.json", "r", encoding="utf-8") as f:
+                  old_posts = json.load(f).get("posts", [])
+          except FileNotFoundError:
+              old_posts = []
+
+          if posts == old_posts:
+              print("No new posts; skipping update.")
+          else:
+              payload = {
+                  "channel": "mintxupp",
+                  "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "posts": posts,
+              }
+              with open("blog-posts.json", "w", encoding="utf-8") as f:
+                  json.dump(payload, f, indent=2)
+                  f.write("\n")
+              print(f"Updated blog-posts.json with {len(posts)} posts (latest: {posts[0]}).")
+          PY
+
+      - name: Commit updated feed
+        run: |
+          if ! git diff --quiet blog-posts.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add blog-posts.json
+            git commit -m "Update blog-posts.json from @mintxupp"
+            git push
+          fi
